@@ -4,24 +4,54 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.ai.configureAppCheck
+import com.example.data.model.GameCategory
 import com.example.ui.components.BadgeRewardDialog
 import com.example.ui.components.DailyMissionRewardDialog
+import com.example.ui.components.LearningProgressDashboardScreen
+import com.example.ui.components.ModuleCompletionConfettiOverlay
 import com.example.ui.components.ParentGateDialog
+import com.example.ui.components.WellnessLockReason
+import com.example.ui.components.WellnessRestScreen
+import com.example.ui.components.WellnessSchedule
 import com.example.ui.kids.BadgeShowcaseScreen
 import com.example.ui.kids.GameHubScreen
+import com.example.ui.kids.KidsChatbotScreen
+import kotlinx.coroutines.delay
 import com.example.ui.kids.KidsHomeScreen
 import com.example.ui.kids.UserProfileScreen
 import com.example.ui.kids.games.MathGalaxyScreen
@@ -48,11 +78,17 @@ object AppRoutes {
     const val PARENT_DASHBOARD = "parent_dashboard"
     const val MANAGE_PROFILES = "manage_profiles"
     const val PARENT_SETTINGS = "parent_settings"
+    const val LEARNING_PROGRESS = "learning_progress"
+    const val AI_CHATBOT = "ai_chatbot"
 }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Configure Firebase App Check with launch intent before any UI or ViewModel creation
+        configureAppCheck(this, intent)
+
         enableEdgeToEdge()
         setContent {
             WonderKidsApp()
@@ -60,11 +96,19 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private enum class PendingGateAction {
+    OPEN_PARENT_ZONE,
+    OVERRIDE_BEDTIME,
+    EXTEND_SCREEN_TIME
+}
+
 @Composable
 fun WonderKidsApp(
     viewModel: KidsViewModel = viewModel(factory = KidsViewModel.Factory)
 ) {
     val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
 
     val allChildren by viewModel.allChildren.collectAsStateWithLifecycle()
     val activeChild by viewModel.activeChild.collectAsStateWithLifecycle()
@@ -74,16 +118,128 @@ fun WonderKidsApp(
     val dailyMissions by viewModel.dailyMissions.collectAsStateWithLifecycle()
     val rewardCelebrationMission by viewModel.rewardCelebrationMission.collectAsStateWithLifecycle()
     val newlyUnlockedBadge by viewModel.newlyUnlockedBadge.collectAsStateWithLifecycle()
+    val moduleConfettiMessage by viewModel.moduleConfettiMessage.collectAsStateWithLifecycle()
     val parentSettings by viewModel.parentSettings.collectAsStateWithLifecycle()
+    val pendingChatbotPrompt by viewModel.pendingChatbotPrompt.collectAsStateWithLifecycle()
+    val bedtimeOverrideActive by viewModel.bedtimeOverrideActive.collectAsStateWithLifecycle()
+    val extraMinutesGranted by viewModel.extraMinutesGranted.collectAsStateWithLifecycle()
 
-    var showParentGate by remember { mutableStateOf(false) }
+    var pendingGateAction by remember { mutableStateOf<PendingGateAction?>(null) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+
+    val isParentRoute = currentRoute == AppRoutes.PARENT_DASHBOARD ||
+        currentRoute == AppRoutes.MANAGE_PROFILES ||
+        currentRoute == AppRoutes.PARENT_SETTINGS
+
+    val effectiveDailyLimit = parentSettings.dailyScreenLimitMinutes + extraMinutesGranted
+    val currentChild = activeChild
+    val lockReason = if (isParentRoute) {
+        WellnessLockReason.NONE
+    } else when {
+        !bedtimeOverrideActive && WellnessSchedule.isBedtimeNow(
+            bedtimeEnabled = parentSettings.bedtimeReminderEnabled,
+            bedtimeHour = parentSettings.bedtimeHour,
+            bedtimeMinute = parentSettings.bedtimeMinute,
+            nowMs = nowMs
+        ) -> WellnessLockReason.BEDTIME
+        currentChild != null && WellnessSchedule.isScreenLimitReached(
+            todayPlayedMinutes = currentChild.todayPlayedMinutes,
+            dailyLimitMinutes = effectiveDailyLimit,
+            lastPlayedTimestamp = currentChild.lastPlayedTimestamp,
+            nowMs = nowMs
+        ) -> WellnessLockReason.SCREEN_LIMIT
+        else -> WellnessLockReason.NONE
+    }
+
+    val askWonderBuddy: (String) -> Unit = { prompt ->
+        viewModel.queueChatbotPrompt(prompt)
+        navController.navigate(AppRoutes.AI_CHATBOT)
+    }
 
     WonderKidsTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
-            NavHost(
-                navController = navController,
-                startDestination = AppRoutes.KIDS_HOME
-            ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val showNavigationRail = maxWidth >= 600.dp && !isParentRoute && lockReason == WellnessLockReason.NONE
+
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (showNavigationRail) {
+                        NavigationRail(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .testTag("tablet_navigation_rail")
+                        ) {
+                            Spacer(modifier = Modifier.weight(0.5f))
+                            NavigationRailItem(
+                                selected = currentRoute == AppRoutes.KIDS_HOME,
+                                onClick = {
+                                    navController.navigate(AppRoutes.KIDS_HOME) {
+                                        launchSingleTop = true
+                                        popUpTo(AppRoutes.KIDS_HOME) { inclusive = false }
+                                    }
+                                },
+                                icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
+                                label = { Text("Home") },
+                                modifier = Modifier.testTag("rail_home")
+                            )
+                            NavigationRailItem(
+                                selected = currentRoute == AppRoutes.GAME_HUB,
+                                onClick = {
+                                    navController.navigate(AppRoutes.GAME_HUB) { launchSingleTop = true }
+                                },
+                                icon = { Icon(Icons.Default.SportsEsports, contentDescription = "Games") },
+                                label = { Text("Games") },
+                                modifier = Modifier.testTag("rail_games")
+                            )
+                            NavigationRailItem(
+                                selected = currentRoute == AppRoutes.LEARNING_PROGRESS,
+                                onClick = {
+                                    navController.navigate(AppRoutes.LEARNING_PROGRESS) { launchSingleTop = true }
+                                },
+                                icon = { Icon(Icons.Default.BarChart, contentDescription = "Progress") },
+                                label = { Text("Progress") },
+                                modifier = Modifier.testTag("rail_progress")
+                            )
+                            NavigationRailItem(
+                                selected = currentRoute == AppRoutes.BADGES,
+                                onClick = {
+                                    navController.navigate(AppRoutes.BADGES) { launchSingleTop = true }
+                                },
+                                icon = { Icon(Icons.Default.EmojiEvents, contentDescription = "Badges") },
+                                label = { Text("Badges") },
+                                modifier = Modifier.testTag("rail_badges")
+                            )
+                            NavigationRailItem(
+                                selected = currentRoute == AppRoutes.AI_CHATBOT,
+                                onClick = {
+                                    navController.navigate(AppRoutes.AI_CHATBOT) { launchSingleTop = true }
+                                },
+                                icon = { Icon(Icons.Default.AutoAwesome, contentDescription = "WonderBuddy AI") },
+                                label = { Text("Buddy AI") },
+                                modifier = Modifier.testTag("rail_buddy")
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            NavigationRailItem(
+                                selected = false,
+                                onClick = { pendingGateAction = PendingGateAction.OPEN_PARENT_ZONE },
+                                icon = { Icon(Icons.Default.Lock, contentDescription = "Parents Zone") },
+                                label = { Text("Parents") },
+                                modifier = Modifier.testTag("rail_parents")
+                            )
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        NavHost(
+                            navController = navController,
+                            startDestination = AppRoutes.KIDS_HOME
+                        ) {
                 // 1. Kids Home Screen (Discovery Hub)
                 composable(AppRoutes.KIDS_HOME) {
                     KidsHomeScreen(
@@ -97,8 +253,10 @@ fun WonderKidsApp(
                         onNavigateToBadges = { navController.navigate(AppRoutes.BADGES) },
                         onNavigateToProfile = { navController.navigate(AppRoutes.STUDENT_PROFILE) },
                         onClaimMissionReward = { mission -> viewModel.claimMissionReward(mission) },
-                        onOpenParentZone = { showParentGate = true },
-                        onUpdateAvatar = { childId, avatarId -> viewModel.updateChildAvatar(childId, avatarId) }
+                        onOpenParentZone = { pendingGateAction = PendingGateAction.OPEN_PARENT_ZONE },
+                        onUpdateAvatar = { childId, avatarId -> viewModel.updateChildAvatar(childId, avatarId) },
+                        onNavigateToProgress = { navController.navigate(AppRoutes.LEARNING_PROGRESS) },
+                        onNavigateToChatbot = { navController.navigate(AppRoutes.AI_CHATBOT) }
                     )
                 }
 
@@ -114,8 +272,10 @@ fun WonderKidsApp(
                         onBack = { navController.popBackStack() },
                         onNavigateToGame = { route -> navController.navigate(route) },
                         onNavigateToBadges = { navController.navigate(AppRoutes.BADGES) },
-                        onOpenParentZone = { showParentGate = true },
-                        onSelectChild = { childId -> viewModel.selectChild(childId) }
+                        onOpenParentZone = { pendingGateAction = PendingGateAction.OPEN_PARENT_ZONE },
+                        onSelectChild = { childId -> viewModel.selectChild(childId) },
+                        onNavigateToChatbot = { navController.navigate(AppRoutes.AI_CHATBOT) },
+                        onNavigateToAddProfile = { pendingGateAction = PendingGateAction.OPEN_PARENT_ZONE }
                     )
                 }
 
@@ -124,6 +284,8 @@ fun WonderKidsApp(
                     MathGalaxyScreen(
                         child = activeChild,
                         onBack = { navController.popBackStack() },
+                        soundEffectsEnabled = parentSettings.soundEffectsEnabled,
+                        onAskWonderBuddy = askWonderBuddy,
                         onGameFinished = { category, title, score, total, correct, duration, stars ->
                             viewModel.recordGameSession(category, title, score, total, correct, duration, stars)
                         }
@@ -135,6 +297,8 @@ fun WonderKidsApp(
                     WordExplorerScreen(
                         child = activeChild,
                         onBack = { navController.popBackStack() },
+                        soundEffectsEnabled = parentSettings.soundEffectsEnabled,
+                        onAskWonderBuddy = askWonderBuddy,
                         onGameFinished = { category, title, score, total, correct, duration, stars ->
                             viewModel.recordGameSession(category, title, score, total, correct, duration, stars)
                         }
@@ -146,6 +310,8 @@ fun WonderKidsApp(
                     MemoryMatchScreen(
                         child = activeChild,
                         onBack = { navController.popBackStack() },
+                        soundEffectsEnabled = parentSettings.soundEffectsEnabled,
+                        onAskWonderBuddy = askWonderBuddy,
                         onGameFinished = { category, title, score, total, correct, duration, stars ->
                             viewModel.recordGameSession(category, title, score, total, correct, duration, stars)
                         }
@@ -157,6 +323,8 @@ fun WonderKidsApp(
                     ScienceTriviaScreen(
                         child = activeChild,
                         onBack = { navController.popBackStack() },
+                        soundEffectsEnabled = parentSettings.soundEffectsEnabled,
+                        onAskWonderBuddy = askWonderBuddy,
                         onGameFinished = { category, title, score, total, correct, duration, stars ->
                             viewModel.recordGameSession(category, title, score, total, correct, duration, stars)
                         }
@@ -168,6 +336,8 @@ fun WonderKidsApp(
                     ShapeKingdomScreen(
                         child = activeChild,
                         onBack = { navController.popBackStack() },
+                        soundEffectsEnabled = parentSettings.soundEffectsEnabled,
+                        onAskWonderBuddy = askWonderBuddy,
                         onGameFinished = { category, title, score, total, correct, duration, stars ->
                             viewModel.recordGameSession(category, title, score, total, correct, duration, stars)
                         }
@@ -206,10 +376,20 @@ fun WonderKidsApp(
                         sessions = sessions,
                         subjectMasteryList = subjectMasteryList,
                         parentSettings = parentSettings,
+                        badges = badges,
                         onSelectChild = { childId -> viewModel.selectChild(childId) },
                         onNavigateToProfiles = { navController.navigate(AppRoutes.MANAGE_PROFILES) },
                         onNavigateToSettings = { navController.navigate(AppRoutes.PARENT_SETTINGS) },
-                        onExitParentZone = { navController.navigate(AppRoutes.KIDS_HOME) { popUpTo(AppRoutes.KIDS_HOME) { inclusive = true } } }
+                        onExitParentZone = { navController.navigate(AppRoutes.KIDS_HOME) { popUpTo(AppRoutes.KIDS_HOME) { inclusive = true } } },
+                        onLaunchSubject = { category ->
+                            when (category) {
+                                GameCategory.MATH -> navController.navigate(AppRoutes.GAME_MATH)
+                                GameCategory.SPELLING -> navController.navigate(AppRoutes.GAME_WORD)
+                                GameCategory.MEMORY -> navController.navigate(AppRoutes.GAME_MEMORY)
+                                GameCategory.SCIENCE -> navController.navigate(AppRoutes.GAME_SCIENCE)
+                                GameCategory.SHAPES -> navController.navigate(AppRoutes.GAME_SHAPES)
+                            }
+                        }
                     )
                 }
 
@@ -234,22 +414,104 @@ fun WonderKidsApp(
                     ParentSettingsScreen(
                         settings = parentSettings,
                         onUpdateSettings = { newSettings -> viewModel.updateParentSettings(newSettings) },
+                        onChangePin = { currentPin, newPin, onResult ->
+                            viewModel.changeParentPin(currentPin, newPin, onResult)
+                        },
                         onResetScreenTime = { viewModel.resetTodayScreenTime() },
                         onResetAllProgress = { viewModel.resetAllProgress() },
                         onBack = { navController.popBackStack() }
                     )
                 }
+
+                // 11. Dedicated Learning Progress & Milestone Dashboard
+                composable(AppRoutes.LEARNING_PROGRESS) {
+                    LearningProgressDashboardScreen(
+                        activeChild = activeChild,
+                        allChildren = allChildren,
+                        sessions = sessions,
+                        subjectMasteries = subjectMasteryList,
+                        badges = badges,
+                        onSelectChild = { childId -> viewModel.selectChild(childId) },
+                        onLaunchSubject = { category ->
+                            when (category) {
+                                GameCategory.MATH -> navController.navigate(AppRoutes.GAME_MATH)
+                                GameCategory.SPELLING -> navController.navigate(AppRoutes.GAME_WORD)
+                                GameCategory.MEMORY -> navController.navigate(AppRoutes.GAME_MEMORY)
+                                GameCategory.SCIENCE -> navController.navigate(AppRoutes.GAME_SCIENCE)
+                                GameCategory.SHAPES -> navController.navigate(AppRoutes.GAME_SHAPES)
+                            }
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                // 12. Friendly AI Kids Chatbot (WonderBuddy)
+                composable(AppRoutes.AI_CHATBOT) {
+                    KidsChatbotScreen(
+                        activeChild = activeChild,
+                        onBack = { navController.popBackStack() },
+                        repository = viewModel.kidsRepository,
+                        initialPrompt = pendingChatbotPrompt,
+                        onInitialPromptConsumed = { viewModel.consumeChatbotPrompt() }
+                    )
+                }
+            }
+
+                        // Module Completion Celebratory Confetti Overlay
+                        ModuleCompletionConfettiOverlay(
+                            visible = moduleConfettiMessage != null,
+                            bannerMessage = moduleConfettiMessage,
+                            onFinished = { viewModel.dismissModuleConfetti() }
+                        )
+
+                        // Friendly Bedtime & Daily Screen-Time Limit Enforcement Overlay
+                        if (lockReason != WellnessLockReason.NONE) {
+                            WellnessRestScreen(
+                                reason = lockReason,
+                                child = activeChild,
+                                bedtimeHour = parentSettings.bedtimeHour,
+                                bedtimeMinute = parentSettings.bedtimeMinute,
+                                dailyLimitMinutes = effectiveDailyLimit,
+                                onParentOverrideClick = {
+                                    pendingGateAction = if (lockReason == WellnessLockReason.BEDTIME) {
+                                        PendingGateAction.OVERRIDE_BEDTIME
+                                    } else {
+                                        PendingGateAction.EXTEND_SCREEN_TIME
+                                    }
+                                },
+                                onOpenParentZoneClick = {
+                                    pendingGateAction = PendingGateAction.OPEN_PARENT_ZONE
+                                }
+                            )
+                        }
+                    }
+                }
             }
 
             // Secure Adult Gate Modal
-            if (showParentGate) {
+            if (pendingGateAction != null) {
                 ParentGateDialog(
-                    correctPin = parentSettings.pinCode,
-                    onSuccess = {
-                        showParentGate = false
-                        navController.navigate(AppRoutes.PARENT_DASHBOARD)
+                    mathGateEnabled = parentSettings.mathGateEnabled,
+                    failedAttempts = parentSettings.failedPinAttempts,
+                    maxAttempts = parentSettings.pinMaxAttempts,
+                    lockoutUntilEpochMs = parentSettings.pinLockoutUntilEpochMs,
+                    onVerifyPin = { enteredPin, onResult ->
+                        viewModel.verifyParentPin(enteredPin, onResult)
                     },
-                    onDismiss = { showParentGate = false }
+                    onFailedMathAttempt = { onResult ->
+                        viewModel.recordFailedMathAttempt(onResult)
+                    },
+                    onMathSuccess = { viewModel.clearLockoutAfterMathSuccess() },
+                    onSuccess = {
+                        when (pendingGateAction) {
+                            PendingGateAction.OVERRIDE_BEDTIME -> viewModel.grantBedtimeOverride()
+                            PendingGateAction.EXTEND_SCREEN_TIME -> viewModel.grantExtraScreenTime(15)
+                            PendingGateAction.OPEN_PARENT_ZONE -> navController.navigate(AppRoutes.PARENT_DASHBOARD)
+                            null -> Unit
+                        }
+                        pendingGateAction = null
+                    },
+                    onDismiss = { pendingGateAction = null }
                 )
             }
 

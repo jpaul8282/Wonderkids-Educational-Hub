@@ -55,7 +55,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ChildProfile
 import com.example.data.model.GameCategory
+import com.example.ui.components.AskWonderBuddyButton
 import com.example.ui.components.GameSuccessCelebrationDialog
+import com.example.ui.components.ReadAloudButton
+import com.example.ui.components.rememberGameSoundEffects
+import com.example.ui.components.rememberGameTts
 import com.example.ui.theme.ParentNavy
 import com.example.ui.theme.PlayfulCoral
 import com.example.ui.theme.PlayfulGreen
@@ -80,8 +84,12 @@ data class ShapeChallenge(
 fun ShapeKingdomScreen(
     child: ChildProfile?,
     onBack: () -> Unit,
+    soundEffectsEnabled: Boolean = true,
+    onAskWonderBuddy: (String) -> Unit = {},
     onGameFinished: (category: GameCategory, title: String, score: Int, total: Int, correct: Int, duration: Int, stars: Int) -> Unit
 ) {
+    val soundEffects = rememberGameSoundEffects(soundEffectsEnabled)
+    val tts = rememberGameTts()
     val challenges = remember {
         listOf(
             ShapeChallenge(
@@ -246,6 +254,25 @@ fun ShapeKingdomScreen(
                             textAlign = TextAlign.Center
                         )
                     )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        ReadAloudButton(
+                            onClick = { tts.speak(currentChallenge.prompt) },
+                            label = "Read",
+                            modifier = Modifier.weight(1f)
+                        )
+                        AskWonderBuddyButton(
+                            onClick = {
+                                onAskWonderBuddy("Can you help me understand this shape and color puzzle: ${currentChallenge.prompt}?")
+                            },
+                            label = "Ask Buddy",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
@@ -287,6 +314,9 @@ fun ShapeKingdomScreen(
                                 isAnswerChecked = true
                                 if (isCorrect) {
                                     correctCount++
+                                    soundEffects.playCorrect()
+                                } else {
+                                    soundEffects.playWrong()
                                 }
                             }
                         },
@@ -353,6 +383,7 @@ fun ShapeKingdomScreen(
                             score >= 40 -> 2
                             else -> 1
                         }
+                        soundEffects.playCelebration()
                         onGameFinished(
                             GameCategory.SHAPES,
                             "Shape & Color Magic",

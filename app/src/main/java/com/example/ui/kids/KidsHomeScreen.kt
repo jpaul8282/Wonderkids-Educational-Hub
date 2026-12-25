@@ -70,6 +70,7 @@ import com.example.data.model.DailyMission
 import com.example.data.model.GameCategory
 import com.example.ui.components.AvatarHelper
 import com.example.ui.components.AvatarSelectionDialog
+import com.example.ui.components.DailyStreakTrackerCard
 import com.example.ui.components.KidTopAppBar
 import com.example.ui.theme.ParentNavy
 import com.example.ui.theme.PlayfulBlue
@@ -109,7 +110,9 @@ fun KidsHomeScreen(
     onNavigateToProfile: () -> Unit = onNavigateToBadges,
     onClaimMissionReward: (DailyMission) -> Unit = {},
     onOpenParentZone: () -> Unit,
-    onUpdateAvatar: ((Long, String) -> Unit)? = null
+    onUpdateAvatar: ((Long, String) -> Unit)? = null,
+    onNavigateToProgress: (() -> Unit)? = null,
+    onNavigateToChatbot: (() -> Unit)? = null
 ) {
     var showAvatarStudioDialog by remember { mutableStateOf(false) }
 
@@ -300,6 +303,87 @@ fun KidsHomeScreen(
                 }
             }
 
+            // WonderBuddy AI Kids Chatbot Spotlight Card
+            if (onNavigateToChatbot != null) {
+                item {
+                    Card(
+                        onClick = onNavigateToChatbot,
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.5.dp, PlayfulPurple.copy(alpha = 0.4f), RoundedCornerShape(22.dp))
+                            .testTag("home_ai_chatbot_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFFF5F3FF), Color(0xFFEFF6FF))
+                                    )
+                                )
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        Brush.linearGradient(listOf(PrimaryKids, PlayfulPurple))
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(text = "🤖", fontSize = 28.sp)
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "Ask WonderBuddy AI",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Black,
+                                            color = ParentNavy
+                                        )
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(PlayfulPurple)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "AI BUDDY",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Black,
+                                                color = Color.White,
+                                                fontSize = 9.sp
+                                            )
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Kid-safe homework hints, science facts, stories & riddles!",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = Color(0xFF475569),
+                                        fontSize = 11.5.sp
+                                    )
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Open WonderBuddy AI",
+                                tint = PlayfulPurple
+                            )
+                        }
+                    }
+                }
+            }
+
             // Learning Companion / Avatar Spotlight Card
             if (activeChild != null) {
                 item {
@@ -389,6 +473,14 @@ fun KidsHomeScreen(
                         }
                     }
                 }
+
+                // Daily Streak Tracker Card
+                item {
+                    DailyStreakTrackerCard(
+                        activeChild = activeChild,
+                        onKeepStreakClick = { onNavigateToGame("game_math") }
+                    )
+                }
             }
 
             // Student Profile & Achievements Showcase Section
@@ -443,19 +535,38 @@ fun KidsHomeScreen(
                                 }
                             }
 
-                            Button(
-                                onClick = onNavigateToProfile,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFEDF3EB),
-                                    contentColor = Color(0xFF386B3B)
-                                ),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .testTag("home_view_profile_button")
-                            ) {
-                                Text("Profile 👤", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (onNavigateToProgress != null) {
+                                    Button(
+                                        onClick = onNavigateToProgress,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFFEFF6FF),
+                                            contentColor = Color(0xFF1D4ED8)
+                                        ),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .testTag("home_view_progress_button")
+                                    ) {
+                                        Text("Progress 📊", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                    }
+                                }
+
+                                Button(
+                                    onClick = onNavigateToProfile,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFEDF3EB),
+                                        contentColor = Color(0xFF386B3B)
+                                    ),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .testTag("home_view_profile_button")
+                                ) {
+                                    Text("Profile 👤", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                }
                             }
                         }
 

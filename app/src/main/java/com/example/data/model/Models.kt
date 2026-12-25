@@ -88,14 +88,29 @@ data class ParentSettings(
     @PrimaryKey val id: Int = 1,
     val parentName: String = "Sarah Jenkins",
     val parentEmail: String = "sarah.j@example.com",
-    val pinCode: String = "1234",
+    val pinCode: String = "",
     val dailyScreenLimitMinutes: Int = 45,
     val soundEffectsEnabled: Boolean = true,
     val backgroundMusicEnabled: Boolean = true,
     val mathGateEnabled: Boolean = true,
     val bedtimeReminderEnabled: Boolean = true,
     val bedtimeHour: Int = 20,
-    val bedtimeMinute: Int = 0
+    val bedtimeMinute: Int = 0,
+    val failedPinAttempts: Int = 0,
+    val pinLockoutUntilEpochMs: Long = 0L,
+    val pinMaxAttempts: Int = 5,
+    val pinLockoutSeconds: Int = 30,
+    val isDefaultPin: Boolean = true
+)
+
+@Entity(tableName = "chat_messages")
+data class StoredChatMessage(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val childId: Long,
+    val text: String,
+    val isFromUser: Boolean,
+    val topicEmoji: String = "🤖",
+    val timestamp: Long = System.currentTimeMillis()
 )
 
 data class SubjectMastery(

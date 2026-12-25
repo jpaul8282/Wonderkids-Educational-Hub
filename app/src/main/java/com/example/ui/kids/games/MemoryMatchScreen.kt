@@ -57,7 +57,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ChildProfile
 import com.example.data.model.GameCategory
+import com.example.ui.components.AskWonderBuddyButton
 import com.example.ui.components.GameSuccessCelebrationDialog
+import com.example.ui.components.ReadAloudButton
+import com.example.ui.components.rememberGameSoundEffects
+import com.example.ui.components.rememberGameTts
 import com.example.ui.theme.ParentNavy
 import com.example.ui.theme.PlayfulBlue
 import com.example.ui.theme.PlayfulGreen
@@ -81,8 +85,12 @@ data class MemoryCard(
 fun MemoryMatchScreen(
     child: ChildProfile?,
     onBack: () -> Unit,
+    soundEffectsEnabled: Boolean = true,
+    onAskWonderBuddy: (String) -> Unit = {},
     onGameFinished: (category: GameCategory, title: String, score: Int, total: Int, correct: Int, duration: Int, stars: Int) -> Unit
 ) {
+    val soundEffects = rememberGameSoundEffects(soundEffectsEnabled)
+    val tts = rememberGameTts()
     val animalItems = remember {
         listOf(
             "🦁" to "Lion",
@@ -143,10 +151,12 @@ fun MemoryMatchScreen(
                 cards[first] = cards[first].copy(isMatched = true)
                 cards[second] = cards[second].copy(isMatched = true)
                 matchedPairs++
+                soundEffects.playCorrect()
 
                 if (matchedPairs == animalItems.size) {
                     delay(300)
                     isGameOver = true
+                    soundEffects.playCelebration()
                     val duration = ((System.currentTimeMillis() - startTime.longValue) / 1000).toInt()
                     val score = when {
                         turnsCount <= 8 -> 100
@@ -172,6 +182,7 @@ fun MemoryMatchScreen(
                 }
             } else {
                 // Not a match, flip back
+                soundEffects.playWrong()
                 cards[first] = cards[first].copy(isFlipped = false)
                 cards[second] = cards[second].copy(isFlipped = false)
             }
@@ -275,7 +286,29 @@ fun MemoryMatchScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ReadAloudButton(
+                    onClick = {
+                        tts.speak("Tap two cards to find matching animal pairs! You have found $matchedPairs of ${animalItems.size} pairs.")
+                    },
+                    label = "Read Rules",
+                    modifier = Modifier.weight(1f)
+                )
+                AskWonderBuddyButton(
+                    onClick = {
+                        onAskWonderBuddy("Share a fun tip for remembering where matching animal cards are hiding in a memory game!")
+                    },
+                    label = "Ask Buddy",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             // 3x4 Grid of Cards
             LazyVerticalGrid(
@@ -318,6 +351,7 @@ fun MemoryMatchScreen(
                                 shape = RoundedCornerShape(18.dp)
                             )
                             .clickable(enabled = !isFlipped && !isChecking) {
+                                soundEffects.playFlip()
                                 cards[index] = card.copy(isFlipped = true)
                                 if (firstSelectedIndex == null) {
                                     firstSelectedIndex = index

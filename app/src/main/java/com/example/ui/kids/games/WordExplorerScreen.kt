@@ -62,7 +62,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ChildProfile
 import com.example.data.model.GameCategory
+import com.example.ui.components.AskWonderBuddyButton
 import com.example.ui.components.GameSuccessCelebrationDialog
+import com.example.ui.components.ReadAloudButton
+import com.example.ui.components.rememberGameSoundEffects
+import com.example.ui.components.rememberGameTts
 import com.example.ui.theme.ParentNavy
 import com.example.ui.theme.PlayfulBlue
 import com.example.ui.theme.PlayfulCoral
@@ -87,8 +91,12 @@ data class WordChallenge(
 fun WordExplorerScreen(
     child: ChildProfile?,
     onBack: () -> Unit,
+    soundEffectsEnabled: Boolean = true,
+    onAskWonderBuddy: (String) -> Unit = {},
     onGameFinished: (category: GameCategory, title: String, score: Int, total: Int, correct: Int, duration: Int, stars: Int) -> Unit
 ) {
+    val soundEffects = rememberGameSoundEffects(soundEffectsEnabled)
+    val tts = rememberGameTts()
     val wordBank = remember {
         listOf(
             WordChallenge("LION", "🦁", "King of the Jungle", "Lions live in family groups called prides!"),
@@ -245,6 +253,26 @@ fun WordExplorerScreen(
                         style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFF717970)),
                         textAlign = TextAlign.Center
                     )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        ReadAloudButton(
+                            onClick = {
+                                tts.speak("Spell the word. Hint: ${currentChallenge.categoryHint}")
+                            },
+                            label = "Read Clue"
+                        )
+                        AskWonderBuddyButton(
+                            onClick = {
+                                onAskWonderBuddy("Give me a fun spelling hint for a ${currentChallenge.word.length}-letter word about '${currentChallenge.categoryHint}' without giving the whole answer away!")
+                            },
+                            label = "Ask Buddy"
+                        )
+                    }
                 }
             }
 
@@ -363,8 +391,10 @@ fun WordExplorerScreen(
                                         if (spelled.equals(currentChallenge.word, ignoreCase = true)) {
                                             isWordCompleted = true
                                             correctCount++
+                                            soundEffects.playCorrect()
                                         } else {
                                             // Reset if incorrect
+                                            soundEffects.playWrong()
                                             enteredLetters.clear()
                                             usedIndices.clear()
                                         }
@@ -444,6 +474,7 @@ fun WordExplorerScreen(
                             score >= 40 -> 2
                             else -> 1
                         }
+                        soundEffects.playCelebration()
                         onGameFinished(
                             GameCategory.SPELLING,
                             "Word Jungle Quest",

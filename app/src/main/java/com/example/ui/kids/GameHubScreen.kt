@@ -85,6 +85,7 @@ import com.example.data.model.GameCategory
 import com.example.data.model.GameSession
 import com.example.data.model.SubjectMastery
 import com.example.ui.components.AvatarHelper
+import com.example.ui.components.WeeklyLeaderboardCard
 import com.example.ui.theme.ParentEmerald
 import com.example.ui.theme.ParentNavy
 import com.example.ui.theme.PlayfulCoral
@@ -126,7 +127,9 @@ fun GameHubScreen(
     onNavigateToGame: (String) -> Unit,
     onNavigateToBadges: () -> Unit,
     onOpenParentZone: () -> Unit,
-    onSelectChild: (Long) -> Unit
+    onSelectChild: (Long) -> Unit,
+    onNavigateToChatbot: (() -> Unit)? = null,
+    onNavigateToAddProfile: (() -> Unit)? = null
 ) {
     var selectedFilter by remember { mutableStateOf("ALL") }
 
@@ -468,6 +471,66 @@ fun GameHubScreen(
                                         textAlign = TextAlign.Center
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Weekly Learner Leaderboard
+            item {
+                WeeklyLeaderboardCard(
+                    activeChild = activeChild,
+                    allChildren = allChildren,
+                    sessions = sessions,
+                    onSelectChild = onSelectChild,
+                    onAddFriendOrSibling = { onNavigateToAddProfile?.invoke() ?: onOpenParentZone() }
+                )
+            }
+
+            // WonderBuddy AI Study Helper Banner
+            if (onNavigateToChatbot != null) {
+                item {
+                    Card(
+                        onClick = onNavigateToChatbot,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF5F3FF)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, PlayfulPurple.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                            .testTag("game_hub_ai_chatbot_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(PlayfulPurple),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(text = "🤖", fontSize = 20.sp)
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Stuck on a Puzzle? Ask WonderBuddy AI!",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = ParentNavy
+                                    )
+                                )
+                                Text(
+                                    text = "Get friendly step-by-step study hints, fun facts, and riddles.",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = Color(0xFF475569),
+                                        fontSize = 11.sp
+                                    )
+                                )
                             }
                         }
                     }

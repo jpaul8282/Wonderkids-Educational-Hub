@@ -42,7 +42,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
     }
@@ -71,7 +72,41 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.ERROR }
+
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// Fail release packaging early if CI/upload signing secrets are absent.
+val validateReleaseSigningEnv by tasks.registering {
+  group = "verification"
+  description = "Validates KEYSTORE_PATH, STORE_PASSWORD, and KEY_PASSWORD for release builds."
+  doLast {
+    val keystorePath = System.getenv("KEYSTORE_PATH")
+    val storePassword = System.getenv("STORE_PASSWORD")
+    val keyPassword = System.getenv("KEY_PASSWORD")
+    val missing = buildList {
+      if (keystorePath.isNullOrBlank()) add("KEYSTORE_PATH")
+      if (storePassword.isNullOrBlank()) add("STORE_PASSWORD")
+      if (keyPassword.isNullOrBlank()) add("KEY_PASSWORD")
+    }
+    if (missing.isNotEmpty()) {
+      throw GradleException(
+        "Missing required release signing environment variables: ${missing.joinToString(", ")}. " +
+          "Configure them in CI secrets or your environment before building a release APK/AAB."
+      )
+    }
+    val keystoreFile = file(keystorePath!!)
+    if (!keystoreFile.exists()) {
+      throw GradleException("Release keystore file not found at KEYSTORE_PATH=${keystoreFile.absolutePath}")
+    }
+  }
+}
+
+tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach {
+  dependsOn(validateReleaseSigningEnv)
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

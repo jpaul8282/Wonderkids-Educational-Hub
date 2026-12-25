@@ -17,6 +17,8 @@ import com.example.data.model.GameSession
 import com.example.data.model.ParentSettings
 import com.example.data.model.SubjectMastery
 import com.example.data.repository.KidsRepository
+import com.example.data.repository.PinChangeResult
+import com.example.data.repository.PinVerificationResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +35,33 @@ class KidsViewModel(
     application: Application,
     private val repository: KidsRepository
 ) : AndroidViewModel(application) {
+
+    val kidsRepository: KidsRepository get() = repository
+
+    private val _pendingChatbotPrompt = MutableStateFlow<String?>(null)
+    val pendingChatbotPrompt: StateFlow<String?> = _pendingChatbotPrompt.asStateFlow()
+
+    private val _bedtimeOverrideActive = MutableStateFlow(false)
+    val bedtimeOverrideActive: StateFlow<Boolean> = _bedtimeOverrideActive.asStateFlow()
+
+    private val _extraMinutesGranted = MutableStateFlow(0)
+    val extraMinutesGranted: StateFlow<Int> = _extraMinutesGranted.asStateFlow()
+
+    fun queueChatbotPrompt(prompt: String) {
+        _pendingChatbotPrompt.value = prompt
+    }
+
+    fun consumeChatbotPrompt() {
+        _pendingChatbotPrompt.value = null
+    }
+
+    fun grantBedtimeOverride() {
+        _bedtimeOverrideActive.value = true
+    }
+
+    fun grantExtraScreenTime(extraMinutes: Int = 15) {
+        _extraMinutesGranted.value += extraMinutes
+    }
 
     val allChildren: StateFlow<List<ChildProfile>> = repository.allChildren
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -79,7 +108,13 @@ class KidsViewModel(
     private val _newlyUnlockedBadge = MutableStateFlow<Badge?>(null)
     val newlyUnlockedBadge: StateFlow<Badge?> = _newlyUnlockedBadge.asStateFlow()
 
+    private val _moduleConfettiMessage = MutableStateFlow<String?>(null)
+    val moduleConfettiMessage: StateFlow<String?> = _moduleConfettiMessage.asStateFlow()
+
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.ensureParentPinHashed()
+        }
         viewModelScope.launch {
             activeChild.collect { child ->
                 if (child != null) {
@@ -121,6 +156,10 @@ class KidsViewModel(
         _newlyUnlockedBadge.value = null
     }
 
+    fun dismissModuleConfetti() {
+        _moduleConfettiMessage.value = null
+    }
+
     fun recordGameSession(
         category: GameCategory,
         gameTitle: String,
@@ -142,6 +181,7 @@ class KidsViewModel(
                 durationSeconds = durationSeconds,
                 starsEarned = starsEarned
             )
+            _moduleConfettiMessage.value = "$gameTitle Complete! +$starsEarned Stars ⭐"
             if (newlyUnlocked.isNotEmpty()) {
                 _newlyUnlockedBadge.value = newlyUnlocked.first()
             }
@@ -210,6 +250,46 @@ class KidsViewModel(
         }
     }
 
+    fun verifyParentPin(
+        enteredPin: String,
+        onResult: (PinVerificationResult) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = repository.verifyParentPin(enteredPin)
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                onResult(result)
+            }
+        }
+    }
+
+    fun recordFailedMathAttempt(onResult: (PinVerificationResult) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = repository.recordFailedMathGateAttempt()
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                onResult(result)
+            }
+        }
+    }
+
+    fun clearLockoutAfterMathSuccess() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.clearParentPinLockoutOnSuccess()
+        }
+    }
+
+    fun changeParentPin(
+        currentPin: String,
+        newPin: String,
+        onResult: (PinChangeResult) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = repository.changeParentPin(currentPin, newPin)
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                onResult(result)
+            }
+        }
+    }
+
     fun resetTodayScreenTime() {
         val child = activeChild.value ?: return
         viewModelScope.launch(Dispatchers.IO) {
@@ -220,6 +300,7 @@ class KidsViewModel(
     fun resetAllProgress() {
         val child = activeChild.value ?: return
         viewModelScope.launch(Dispatchers.IO) {
+            repository.resetChildSessions(child.id)
             refreshMastery(child.id)
         }
     }

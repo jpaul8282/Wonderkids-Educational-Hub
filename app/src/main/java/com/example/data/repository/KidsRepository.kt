@@ -8,9 +8,24 @@ import com.example.data.model.DailyMission
 import com.example.data.model.GameCategory
 import com.example.data.model.GameSession
 import com.example.data.model.ParentSettings
+import com.example.data.model.StoredChatMessage
 import com.example.data.model.SubjectMastery
+import com.example.security.PinHasher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
+import java.util.Calendar
+import java.util.TimeZone
+
+sealed interface PinVerificationResult {
+    data object Success : PinVerificationResult
+    data class Invalid(val remainingAttempts: Int) : PinVerificationResult
+    data class LockedOut(val remainingMs: Long) : PinVerificationResult
+}
+
+sealed interface PinChangeResult {
+    data object Success : PinChangeResult
+    data class Error(val message: String) : PinChangeResult
+}
 
 class KidsRepository(private val dao: KidsDao) {
 
@@ -19,7 +34,43 @@ class KidsRepository(private val dao: KidsDao) {
     val allRecentSessions: Flow<List<GameSession>> = dao.getAllRecentSessions()
     val parentSettings: Flow<ParentSettings?> = dao.getParentSettings()
 
-    fun getTodayEpochDay(): Long = System.currentTimeMillis() / (1000L * 60 * 60 * 24)
+    fun getTodayEpochDay(
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Long {
+        val offset = timeZone.getOffset(nowMs)
+        return (nowMs + offset) / (1000L * 60 * 60 * 24)
+    }
+
+    fun computeUpdatedStreak(
+        previousStreak: Int,
+        lastPlayedTimestamp: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Int {
+        if (lastPlayedTimestamp <= 0L) return 1
+        val lastDay = getTodayEpochDay(lastPlayedTimestamp, timeZone)
+        val today = getTodayEpochDay(nowMs, timeZone)
+        val dayDiff = today - lastDay
+        return when {
+            dayDiff <= 0L -> previousStreak.coerceAtLeast(1)
+            dayDiff == 1L -> previousStreak.coerceAtLeast(1) + 1
+            else -> 1
+        }
+    }
+
+    fun getChatMessagesForChild(childId: Long): Flow<List<StoredChatMessage>> =
+        dao.getChatMessagesForChild(childId)
+
+    suspend fun getChatMessagesForChildDirect(childId: Long): List<StoredChatMessage> =
+        dao.getChatMessagesForChildDirect(childId)
+
+    suspend fun saveChatMessage(message: StoredChatMessage): Long =
+        dao.insertChatMessage(message)
+
+    suspend fun clearChatMessagesForChild(childId: Long) {
+        dao.clearChatMessagesForChild(childId)
+    }
 
     fun getSessionsForChild(childId: Long): Flow<List<GameSession>> =
         dao.getSessionsForChild(childId)
@@ -63,7 +114,119 @@ class KidsRepository(private val dao: KidsDao) {
     }
 
     suspend fun saveParentSettings(settings: ParentSettings) {
-        dao.saveParentSettings(settings)
+        val current = dao.getParentSettingsDirect()
+        val sanitizedPin = when {
+            settings.pinCode.isEmpty() && current != null -> current.pinCode
+            settings.pinCode.isEmpty() -> PinHasher.hashPin("1234")
+            PinHasher.isHashed(settings.pinCode) -> settings.pinCode
+            else -> PinHasher.hashPin(settings.pinCode)
+        }
+        dao.saveParentSettings(settings.copy(pinCode = sanitizedPin))
+    }
+
+    /**
+     * Automatically upgrades any legacy plaintext PIN in Room to a salted PBKDF2 hash.
+     */
+    suspend fun ensureParentPinHashed() {
+        val current = dao.getParentSettingsDirect() ?: return
+        if (current.pinCode.isEmpty()) {
+            dao.updateParentPin(
+                pinHash = PinHasher.hashPin("1234"),
+                isDefaultPin = true
+            )
+        } else if (!PinHasher.isHashed(current.pinCode)) {
+            val wasDefault = current.pinCode == "1234"
+            dao.updateParentPin(
+                pinHash = PinHasher.hashPin(current.pinCode),
+                isDefaultPin = wasDefault
+            )
+        }
+    }
+
+    suspend fun verifyParentPin(
+        candidatePin: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): PinVerificationResult {
+        ensureParentPinHashed()
+        val current = dao.getParentSettingsDirect() ?: return PinVerificationResult.Invalid(4)
+
+        if (current.pinLockoutUntilEpochMs > nowMs) {
+            return PinVerificationResult.LockedOut(current.pinLockoutUntilEpochMs - nowMs)
+        }
+
+        if (PinHasher.verifyPin(candidatePin, current.pinCode)) {
+            if (current.failedPinAttempts > 0 || current.pinLockoutUntilEpochMs > 0L) {
+                dao.updateParentPinLockout(attempts = 0, lockoutUntilEpochMs = 0L)
+            }
+            return PinVerificationResult.Success
+        }
+
+        val maxAttempts = current.pinMaxAttempts.coerceIn(3, 10)
+        val lockoutSeconds = current.pinLockoutSeconds.coerceIn(15, 600)
+        val newAttempts = current.failedPinAttempts + 1
+
+        return if (newAttempts >= maxAttempts) {
+            val lockoutMs = lockoutSeconds * 1000L
+            dao.updateParentPinLockout(
+                attempts = newAttempts,
+                lockoutUntilEpochMs = nowMs + lockoutMs
+            )
+            PinVerificationResult.LockedOut(lockoutMs)
+        } else {
+            dao.updateParentPinLockout(
+                attempts = newAttempts,
+                lockoutUntilEpochMs = 0L
+            )
+            PinVerificationResult.Invalid(remainingAttempts = maxAttempts - newAttempts)
+        }
+    }
+
+    suspend fun recordFailedMathGateAttempt(
+        nowMs: Long = System.currentTimeMillis()
+    ): PinVerificationResult {
+        val current = dao.getParentSettingsDirect() ?: return PinVerificationResult.Invalid(4)
+        if (current.pinLockoutUntilEpochMs > nowMs) {
+            return PinVerificationResult.LockedOut(current.pinLockoutUntilEpochMs - nowMs)
+        }
+        val maxAttempts = current.pinMaxAttempts.coerceIn(3, 10)
+        val lockoutSeconds = current.pinLockoutSeconds.coerceIn(15, 600)
+        val newAttempts = current.failedPinAttempts + 1
+        return if (newAttempts >= maxAttempts) {
+            val lockoutMs = lockoutSeconds * 1000L
+            dao.updateParentPinLockout(newAttempts, nowMs + lockoutMs)
+            PinVerificationResult.LockedOut(lockoutMs)
+        } else {
+            dao.updateParentPinLockout(newAttempts, 0L)
+            PinVerificationResult.Invalid(maxAttempts - newAttempts)
+        }
+    }
+
+    suspend fun clearParentPinLockoutOnSuccess() {
+        dao.updateParentPinLockout(attempts = 0, lockoutUntilEpochMs = 0L)
+    }
+
+    suspend fun changeParentPin(currentPin: String, newPin: String): PinChangeResult {
+        ensureParentPinHashed()
+        val settings = dao.getParentSettingsDirect()
+            ?: return PinChangeResult.Error("Parent settings not initialized yet.")
+        if (!PinHasher.verifyPin(currentPin, settings.pinCode)) {
+            return PinChangeResult.Error("Current PIN is incorrect.")
+        }
+        if (!PinHasher.isValidPinFormat(newPin)) {
+            return PinChangeResult.Error("New PIN must be exactly 4 digits.")
+        }
+        if (currentPin == newPin) {
+            return PinChangeResult.Error("Choose a different PIN from your current one.")
+        }
+        dao.updateParentPin(
+            pinHash = PinHasher.hashPin(newPin),
+            isDefaultPin = false
+        )
+        return PinChangeResult.Success
+    }
+
+    suspend fun resetChildSessions(childId: Long) {
+        dao.deleteSessionsForChild(childId)
     }
 
     suspend fun recordGameCompletion(
@@ -94,11 +257,22 @@ class KidsRepository(private val dao: KidsDao) {
             )
         )
 
-        // Increment stars and playtime
-        dao.incrementChildStarsAndPlaytime(
+        // Increment stars, rollover today's playtime on a new calendar day, and update daily streak
+        val existingChild = dao.getChildById(childId)
+        val isNewDay = existingChild != null &&
+            getTodayEpochDay(existingChild.lastPlayedTimestamp) < getTodayEpochDay(now)
+        val baseMinutes = if (isNewDay) 0 else (existingChild?.todayPlayedMinutes ?: 0)
+        val newTodayMinutes = baseMinutes + minutesSpent
+        val newStreakDays = if (existingChild != null) {
+            computeUpdatedStreak(existingChild.currentStreakDays, existingChild.lastPlayedTimestamp, now)
+        } else {
+            1
+        }
+        dao.updateChildSessionProgress(
             childId = childId,
             stars = starsEarned,
-            minutesToAdd = minutesSpent,
+            newTodayMinutes = newTodayMinutes,
+            newStreakDays = newStreakDays,
             timestamp = now
         )
 

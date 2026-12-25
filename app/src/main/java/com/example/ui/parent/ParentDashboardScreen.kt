@@ -61,11 +61,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.Badge
 import com.example.data.model.ChildProfile
+import com.example.data.model.GameCategory
 import com.example.data.model.GameSession
 import com.example.data.model.ParentSettings
 import com.example.data.model.SubjectMastery
 import com.example.ui.components.AvatarHelper
+import com.example.ui.components.LearningProgressDashboard
 import com.example.ui.theme.ParentAccent
 import com.example.ui.theme.ParentAmber
 import com.example.ui.theme.ParentEmerald
@@ -91,11 +94,14 @@ fun ParentDashboardScreen(
     sessions: List<GameSession>,
     subjectMasteryList: List<SubjectMastery>,
     parentSettings: ParentSettings,
+    badges: List<Badge> = emptyList(),
     onSelectChild: (Long) -> Unit,
     onNavigateToProfiles: () -> Unit,
     onNavigateToSettings: () -> Unit,
-    onExitParentZone: () -> Unit
+    onExitParentZone: () -> Unit,
+    onLaunchSubject: (GameCategory) -> Unit = {}
 ) {
+    var selectedParentTab by remember { mutableIntStateOf(0) }
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -222,7 +228,62 @@ fun ParentDashboardScreen(
                 }
             }
 
-            // Screen Time & Daily Goal Progress Card
+            // Parent Dashboard View Tabs
+            item {
+                TabRow(
+                    selectedTabIndex = selectedParentTab,
+                    containerColor = Color(0xFFEDF3EB),
+                    contentColor = ParentNavy,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(1.dp, Color(0xFFDCE5DB), RoundedCornerShape(16.dp))
+                ) {
+                    Tab(
+                        selected = selectedParentTab == 0,
+                        onClick = { selectedParentTab = 0 },
+                        text = { Text("Summary", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
+                        modifier = Modifier.testTag("parent_tab_summary")
+                    )
+                    Tab(
+                        selected = selectedParentTab == 1,
+                        onClick = { selectedParentTab = 1 },
+                        text = { Text("Progress", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
+                        modifier = Modifier.testTag("parent_tab_progress")
+                    )
+                    Tab(
+                        selected = selectedParentTab == 2,
+                        onClick = { selectedParentTab = 2 },
+                        text = { Text("Activity", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
+                        modifier = Modifier.testTag("parent_tab_activity")
+                    )
+                }
+            }
+
+            if (selectedParentTab == 0) {
+                item {
+                    ParentSummarySection(
+                        activeChild = activeChild,
+                        sessions = sessions,
+                        subjectMasteries = subjectMasteryList,
+                        badges = badges
+                    )
+                }
+            }
+
+            if (selectedParentTab == 1) {
+                item {
+                    LearningProgressDashboard(
+                        activeChild = activeChild,
+                        sessions = sessions,
+                        subjectMasteries = subjectMasteryList,
+                        badges = badges,
+                        onLaunchSubject = onLaunchSubject
+                    )
+                }
+            }
+
+            // Tab 2: Screen Time & Daily Goal Progress Card + Activity Log
+            if (selectedParentTab == 2) {
             item {
                 if (activeChild != null) {
                     val played = activeChild.todayPlayedMinutes
@@ -560,6 +621,7 @@ fun ParentDashboardScreen(
             item {
                 Spacer(modifier = Modifier.height(24.dp))
             }
+            } // end if (selectedParentTab == 2)
         }
     }
 }

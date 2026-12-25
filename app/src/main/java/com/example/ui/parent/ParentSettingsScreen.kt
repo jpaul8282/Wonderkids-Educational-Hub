@@ -17,13 +17,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
@@ -57,10 +61,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ParentSettings
+import com.example.data.repository.PinChangeResult
+import com.example.ui.components.WellnessSchedule
 import com.example.ui.theme.ParentAccent
 import com.example.ui.theme.ParentNavy
 import com.example.ui.theme.ParentRose
@@ -70,6 +80,7 @@ import com.example.ui.theme.ParentRose
 fun ParentSettingsScreen(
     settings: ParentSettings,
     onUpdateSettings: (ParentSettings) -> Unit,
+    onChangePin: (String, String, (PinChangeResult) -> Unit) -> Unit,
     onResetScreenTime: () -> Unit,
     onResetAllProgress: () -> Unit,
     onBack: () -> Unit
@@ -251,14 +262,76 @@ fun ParentSettingsScreen(
                             }
                         }
 
-                        // Bedtime lock switch
+                        // Bedtime lock switch with editable start time
                         SettingsToggleRow(
                             icon = Icons.Default.Bedtime,
-                            title = "Bedtime Mode (8:00 PM - 7:00 AM)",
-                            subtitle = "Locks educational games during evening rest hours",
+                            title = "Bedtime Mode (${WellnessSchedule.formatTime(settings.bedtimeHour, settings.bedtimeMinute)} - 7:00 AM)",
+                            subtitle = "Shows a friendly rest screen during evening rest hours",
                             checked = settings.bedtimeReminderEnabled,
                             onCheckedChange = { onUpdateSettings(settings.copy(bedtimeReminderEnabled = it)) }
                         )
+
+                        if (settings.bedtimeReminderEnabled) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFFEDF3EB))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Starts at",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = ParentNavy
+                                    )
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            val newHour = (settings.bedtimeHour - 1).coerceIn(18, 23)
+                                            onUpdateSettings(settings.copy(bedtimeHour = newHour))
+                                        },
+                                        modifier = Modifier.testTag("bedtime_hour_minus")
+                                    ) {
+                                        Icon(Icons.Default.Remove, contentDescription = "Earlier bedtime hour", tint = ParentNavy)
+                                    }
+                                    Text(
+                                        text = WellnessSchedule.formatTime(settings.bedtimeHour, settings.bedtimeMinute),
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.Black,
+                                            color = ParentAccent
+                                        ),
+                                        modifier = Modifier.testTag("bedtime_start_time_label")
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            val newHour = (settings.bedtimeHour + 1).coerceIn(18, 23)
+                                            onUpdateSettings(settings.copy(bedtimeHour = newHour))
+                                        },
+                                        modifier = Modifier.testTag("bedtime_hour_plus")
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = "Later bedtime hour", tint = ParentNavy)
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(0 to ":00", 30 to ":30").forEach { (min, label) ->
+                                    FilterChip(
+                                        selected = settings.bedtimeMinute == min,
+                                        onClick = { onUpdateSettings(settings.copy(bedtimeMinute = min)) },
+                                        label = { Text(label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = Color(0xFFDCF0DF),
+                                            selectedLabelColor = ParentNavy
+                                        ),
+                                        modifier = Modifier.testTag("bedtime_minute_$min")
+                                    )
+                                }
+                            }
+                        }
 
                         // Reset today's screen time button
                         Button(
@@ -301,12 +374,42 @@ fun ParentSettingsScreen(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
+                        // Default PIN safety banner
+                        if (settings.isDefaultPin) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFFFFF7ED))
+                                    .border(1.dp, Color(0xFFFED7AA), RoundedCornerShape(12.dp))
+                                    .padding(12.dp)
+                                    .testTag("default_pin_warning_banner"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LockClock,
+                                    contentDescription = null,
+                                    tint = Color(0xFFC2410C),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Default PIN is active. Set a personal 4-digit PIN to better protect parent controls.",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = Color(0xFF9A3412),
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                )
+                            }
+                        }
+
                         // Change PIN row
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { showPinDialog = true }
-                                .padding(vertical = 4.dp),
+                                .padding(vertical = 4.dp)
+                                .testTag("change_pin_row"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -330,12 +433,59 @@ fun ParentSettingsScreen(
                                         )
                                     )
                                     Text(
-                                        text = "Current PIN: •••• (Tap to change)",
+                                        text = "Salted PBKDF2 protected •••• (Tap to change)",
                                         style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFF717970))
                                     )
                                 }
                             }
                             Text("Change", color = ParentAccent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+
+                        // PIN Lockout Policy
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Max Failed Attempts Before Lockout",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = ParentNavy
+                                )
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(3, 5, 10).forEach { attempts ->
+                                    FilterChip(
+                                        selected = settings.pinMaxAttempts == attempts,
+                                        onClick = { onUpdateSettings(settings.copy(pinMaxAttempts = attempts)) },
+                                        label = { Text("$attempts tries") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = Color(0xFFDCF0DF),
+                                            selectedLabelColor = ParentNavy
+                                        ),
+                                        modifier = Modifier.testTag("lockout_attempts_$attempts")
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "Lockout Cooldown Duration",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = ParentNavy
+                                )
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(30 to "30s", 60 to "60s", 300 to "5m").forEach { (seconds, label) ->
+                                    FilterChip(
+                                        selected = settings.pinLockoutSeconds == seconds,
+                                        onClick = { onUpdateSettings(settings.copy(pinLockoutSeconds = seconds)) },
+                                        label = { Text(label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = Color(0xFFDCF0DF),
+                                            selectedLabelColor = ParentNavy
+                                        ),
+                                        modifier = Modifier.testTag("lockout_seconds_$seconds")
+                                    )
+                                }
+                            }
                         }
 
                         // Sound Effects switch
@@ -360,7 +510,7 @@ fun ParentSettingsScreen(
                         SettingsToggleRow(
                             icon = Icons.Default.School,
                             title = "Grown-up Math Gate",
-                            subtitle = "Requires solving multiplication challenges to open parent settings",
+                            subtitle = "Show a multiplication challenge tab alongside the PIN gate",
                             checked = settings.mathGateEnabled,
                             onCheckedChange = { onUpdateSettings(settings.copy(mathGateEnabled = it)) }
                         )
@@ -421,26 +571,58 @@ fun ParentSettingsScreen(
         }
     }
 
-    // Change PIN Dialog
+    // Change PIN Dialog (masked, verifies current PIN, stores salted PBKDF2 hash)
     if (showPinDialog) {
+        var currentPin by remember { mutableStateOf("") }
         var newPin by remember { mutableStateOf("") }
+        var confirmPin by remember { mutableStateOf("") }
         var errorMsg by remember { mutableStateOf("") }
+        var isSaving by remember { mutableStateOf(false) }
 
         AlertDialog(
-            onDismissRequest = { showPinDialog = false },
+            onDismissRequest = { if (!isSaving) showPinDialog = false },
             title = { Text("Change Parent PIN", fontWeight = FontWeight.Bold, color = ParentNavy) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Enter a new 4-digit security PIN for accessing parent controls:")
+                    Text(
+                        text = "Confirm your current PIN and choose a new 4-digit PIN. PINs are stored hashed on this device.",
+                        style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFF414941))
+                    )
+                    OutlinedTextField(
+                        value = currentPin,
+                        onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) currentPin = it },
+                        label = { Text("Current 4-digit PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = ParentAccent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("current_pin_input")
+                    )
                     OutlinedTextField(
                         value = newPin,
                         onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) newPin = it },
                         label = { Text("New 4-digit PIN") },
                         singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = ParentAccent),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("new_pin_input")
+                    )
+                    OutlinedTextField(
+                        value = confirmPin,
+                        onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) confirmPin = it },
+                        label = { Text("Confirm new PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = ParentAccent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("confirm_new_pin_input")
                     )
                     if (errorMsg.isNotEmpty()) {
                         Text(errorMsg, color = ParentRose, style = MaterialTheme.typography.bodySmall)
@@ -449,22 +631,36 @@ fun ParentSettingsScreen(
             },
             confirmButton = {
                 Button(
+                    enabled = !isSaving,
                     onClick = {
-                        if (newPin.length == 4) {
-                            onUpdateSettings(settings.copy(pinCode = newPin))
-                            showPinDialog = false
-                        } else {
-                            errorMsg = "PIN must be exactly 4 digits"
+                        when {
+                            currentPin.length != 4 -> errorMsg = "Enter your current 4-digit PIN."
+                            newPin.length != 4 -> errorMsg = "New PIN must be exactly 4 digits."
+                            newPin != confirmPin -> errorMsg = "New PIN entries do not match."
+                            else -> {
+                                isSaving = true
+                                errorMsg = ""
+                                onChangePin(currentPin, newPin) { result ->
+                                    isSaving = false
+                                    when (result) {
+                                        is PinChangeResult.Success -> showPinDialog = false
+                                        is PinChangeResult.Error -> errorMsg = result.message
+                                    }
+                                }
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ParentAccent),
                     modifier = Modifier.testTag("confirm_pin_change_button")
                 ) {
-                    Text("Save PIN", color = Color.White)
+                    Text(if (isSaving) "Saving..." else "Save PIN", color = Color.White)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showPinDialog = false }) {
+                TextButton(
+                    enabled = !isSaving,
+                    onClick = { showPinDialog = false }
+                ) {
                     Text("Cancel", color = Color.Gray)
                 }
             },

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.Badge
 import com.example.data.model.ChildProfile
@@ -11,6 +12,8 @@ import com.example.data.model.DailyMission
 import com.example.data.model.GameCategory
 import com.example.data.model.GameSession
 import com.example.data.model.ParentSettings
+import com.example.data.model.StoredChatMessage
+import com.example.security.PinHasher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,15 +24,95 @@ import kotlinx.coroutines.launch
         GameSession::class,
         Badge::class,
         DailyMission::class,
-        ParentSettings::class
+        ParentSettings::class,
+        StoredChatMessage::class
     ],
-    version = 2,
-    exportSchema = false
+    version = 4,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun kidsDao(): KidsDao
 
     companion object {
+        private const val DATABASE_NAME = "wonderkids_database"
+
+        /**
+         * Preserves v1 learner data while adding v2 badge reward metadata columns.
+         */
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = getTableColumns(db, "badges")
+                if ("rewardStars" !in existingColumns) {
+                    db.execSQL("ALTER TABLE badges ADD COLUMN rewardStars INTEGER NOT NULL DEFAULT 10")
+                }
+                if ("moduleName" !in existingColumns) {
+                    db.execSQL("ALTER TABLE badges ADD COLUMN moduleName TEXT NOT NULL DEFAULT ''")
+                }
+                if ("requirementDescription" !in existingColumns) {
+                    db.execSQL("ALTER TABLE badges ADD COLUMN requirementDescription TEXT NOT NULL DEFAULT ''")
+                }
+            }
+        }
+
+        /**
+         * Preserves v2 data while adding persisted parent PIN lockout and policy columns.
+         * Any legacy plaintext PIN value is preserved intact and upgraded to a salted
+         * PBKDF2-HMAC-SHA256 hash automatically by KidsRepository.ensureParentPinHashed().
+         */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = getTableColumns(db, "parent_settings")
+                if ("failedPinAttempts" !in existingColumns) {
+                    db.execSQL("ALTER TABLE parent_settings ADD COLUMN failedPinAttempts INTEGER NOT NULL DEFAULT 0")
+                }
+                if ("pinLockoutUntilEpochMs" !in existingColumns) {
+                    db.execSQL("ALTER TABLE parent_settings ADD COLUMN pinLockoutUntilEpochMs INTEGER NOT NULL DEFAULT 0")
+                }
+                if ("pinMaxAttempts" !in existingColumns) {
+                    db.execSQL("ALTER TABLE parent_settings ADD COLUMN pinMaxAttempts INTEGER NOT NULL DEFAULT 5")
+                }
+                if ("pinLockoutSeconds" !in existingColumns) {
+                    db.execSQL("ALTER TABLE parent_settings ADD COLUMN pinLockoutSeconds INTEGER NOT NULL DEFAULT 30")
+                }
+                if ("isDefaultPin" !in existingColumns) {
+                    db.execSQL("ALTER TABLE parent_settings ADD COLUMN isDefaultPin INTEGER NOT NULL DEFAULT 0")
+                }
+            }
+        }
+
+        /**
+         * Preserves v3 data while adding local per-child WonderBuddy AI chat history storage.
+         */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `chat_messages` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `childId` INTEGER NOT NULL,
+                        `text` TEXT NOT NULL,
+                        `isFromUser` INTEGER NOT NULL,
+                        `topicEmoji` TEXT NOT NULL,
+                        `timestamp` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private fun getTableColumns(db: SupportSQLiteDatabase, tableName: String): Set<String> {
+            val columns = mutableSetOf<String>()
+            db.query("PRAGMA table_info(`$tableName`)").use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIndex >= 0) {
+                        columns.add(cursor.getString(nameIndex))
+                    }
+                }
+            }
+            return columns
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -38,10 +121,10 @@ abstract class AppDatabase : RoomDatabase() {
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
-                    "wonderkids_database"
+                    DATABASE_NAME
                 )
                 .addCallback(DatabaseCallback(scope))
-                .fallbackToDestructiveMigration()
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
                 INSTANCE = instance
                 instance
@@ -62,20 +145,25 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         suspend fun populateInitialData(dao: KidsDao) {
-            // Seed default parent settings
+            // Seed default parent settings with a salted PBKDF2-HMAC-SHA256 PIN hash
             dao.saveParentSettings(
                 ParentSettings(
                     id = 1,
                     parentName = "Sarah Jenkins",
                     parentEmail = "sarah.j@example.com",
-                    pinCode = "1234",
+                    pinCode = PinHasher.hashPin("1234"),
                     dailyScreenLimitMinutes = 45,
                     soundEffectsEnabled = true,
                     backgroundMusicEnabled = true,
                     mathGateEnabled = true,
                     bedtimeReminderEnabled = true,
                     bedtimeHour = 20,
-                    bedtimeMinute = 0
+                    bedtimeMinute = 0,
+                    failedPinAttempts = 0,
+                    pinLockoutUntilEpochMs = 0L,
+                    pinMaxAttempts = 5,
+                    pinLockoutSeconds = 30,
+                    isDefaultPin = true
                 )
             )
 

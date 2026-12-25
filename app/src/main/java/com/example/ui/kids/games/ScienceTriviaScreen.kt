@@ -56,7 +56,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ChildProfile
 import com.example.data.model.GameCategory
+import com.example.ui.components.AskWonderBuddyButton
 import com.example.ui.components.GameSuccessCelebrationDialog
+import com.example.ui.components.ReadAloudButton
+import com.example.ui.components.rememberGameSoundEffects
+import com.example.ui.components.rememberGameTts
 import com.example.ui.theme.ParentNavy
 import com.example.ui.theme.PlayfulCoral
 import com.example.ui.theme.PlayfulGreen
@@ -79,8 +83,12 @@ data class ScienceQuestion(
 fun ScienceTriviaScreen(
     child: ChildProfile?,
     onBack: () -> Unit,
+    soundEffectsEnabled: Boolean = true,
+    onAskWonderBuddy: (String) -> Unit = {},
     onGameFinished: (category: GameCategory, title: String, score: Int, total: Int, correct: Int, duration: Int, stars: Int) -> Unit
 ) {
+    val soundEffects = rememberGameSoundEffects(soundEffectsEnabled)
+    val tts = rememberGameTts()
     val questions = remember {
         listOf(
             ScienceQuestion(
@@ -240,6 +248,25 @@ fun ScienceTriviaScreen(
                             textAlign = TextAlign.Center
                         )
                     )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        ReadAloudButton(
+                            onClick = { tts.speak(currentQuestion.question) },
+                            label = "Read",
+                            modifier = Modifier.weight(1f)
+                        )
+                        AskWonderBuddyButton(
+                            onClick = {
+                                onAskWonderBuddy("Tell me more about this science question in a fun kid-friendly way: ${currentQuestion.question}")
+                            },
+                            label = "Ask Buddy",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
@@ -281,6 +308,9 @@ fun ScienceTriviaScreen(
                                 isAnswerChecked = true
                                 if (isCorrect) {
                                     correctCount++
+                                    soundEffects.playCorrect()
+                                } else {
+                                    soundEffects.playWrong()
                                 }
                             }
                         },
@@ -380,6 +410,7 @@ fun ScienceTriviaScreen(
                             score >= 40 -> 2
                             else -> 1
                         }
+                        soundEffects.playCelebration()
                         onGameFinished(
                             GameCategory.SCIENCE,
                             "Science & Nature Expedition",
